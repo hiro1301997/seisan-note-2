@@ -623,16 +623,9 @@
         const q = urlParams.get('room');
         if (q && q.trim()) {
           const clean = q.trim().replace(/[^a-zA-Z0-9_-]/g, '');
-          // ?room=new は「新規スタート用リンク」: 開くたびに新しい空のルームを自動発行する
+          // ?room=new は「新規スタート用リンク」: ルーム未設定なら設定画面へ、設定済みなら通常起動する（判定は currentRoomId の直後で行う）
           if (clean === 'new') {
-            const fresh = 'room-' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
-            localStorage.setItem('warikan_persistent_room', fresh);
-            try {
-              const url = new URL(window.location.href);
-              url.searchParams.set('room', fresh);
-              window.history.replaceState({}, '', url.toString());
-            } catch (e) {}
-            return fresh;
+            return '__new__';
           }
           localStorage.setItem('warikan_persistent_room', clean);
           return clean;
@@ -648,6 +641,35 @@
     }
 
     let currentRoomId = getRoomId();
+
+    // ルーム未設定（初回）の判定: 未設定の間はルーム設定モーダルを最初に強制表示し、
+    // ルームが1つ決まるまでは通常画面に進めない。一度決まれば次回からは通常通り開く。
+    let roomSetupRequired = false;
+    let roomSetupMode = false;
+    if (currentRoomId === '__new__') {
+      let savedRoom = '';
+      try { savedRoom = (localStorage.getItem('warikan_persistent_room') || '').trim(); } catch (e) {}
+      if (savedRoom) {
+        // 設定済みの人がスタートリンクを開いた場合は、いつものルームをそのまま開く
+        currentRoomId = savedRoom;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', savedRoom);
+          window.history.replaceState({}, '', url.toString());
+        } catch (e) {}
+      } else {
+        roomSetupRequired = true;
+        currentRoomId = 'setup-temp'; // 設定が終わるまでの仮ID（同期・記録の対象にしない）
+      }
+    } else {
+      let hasSavedRoom = false;
+      try { hasSavedRoom = !!((localStorage.getItem('warikan_persistent_room') || '').trim()); } catch (e) {}
+      if (!hasSavedRoom) {
+        // URL指定も保存済みルームもない初回アクセス
+        roomSetupRequired = true;
+        currentRoomId = 'setup-temp';
+      }
+    }
 
     // ルームリスト管理（履歴保存）
     function getStoredRooms() {
@@ -668,6 +690,7 @@
     }
 
     function recordCurrentRoom(roomId, title) {
+      if (roomId === 'setup-temp') return; // 初回設定中の仮IDは履歴に残さない
       let rooms = getStoredRooms();
       const existing = rooms.find(r => r.id === roomId);
       if (existing) {
@@ -1541,11 +1564,25 @@
       recordCurrentRoom(currentRoomId, settings.appTitle || currentRoomId);
       renderAll();
       initCloudSync();
+      if (roomSetupMode) {
+        // 初回設定が完了: 次回からは通常通りホームが開く
+        roomSetupMode = false;
+        const btnClose = document.getElementById('btnCloseRoomsModal');
+        if (btnClose) btnClose.style.display = '';
+      }
       showToast(`ルーム「${currentRoomId}」に切り替えました`);
     }
 
     // ルーム一覧のレンダリング
     function renderRoomsList() {
+      if (roomSetupMode) {
+        let hasList = false;
+        try { hasList = !!localStorage.getItem('warikan_saved_rooms_list'); } catch (e) {}
+        if (!hasList) {
+          roomsListContainer.innerHTML = `<p class="text-xs text-slate-400 py-3 text-center">まだルームがありません。上の合言葉で作成または参加してください</p>`;
+          return;
+        }
+      }
       const rooms = getStoredRooms();
       if (!rooms.some(r => r.id === currentRoomId)) {
         rooms.unshift({ id: currentRoomId, title: settings.appTitle || currentRoomId });
@@ -1633,9 +1670,11 @@
         el.addEventListener('click', () => {
           const targetId = el.getAttribute('data-room-id');
           if (targetId && targetId !== currentRoomId) {
-            switchRoom(targetId);
+            switchRoom(targetId); // 初回設定中だった場合はこの中で設定完了になる
           }
-          roomsModal.classList.add('hidden');
+          if (!roomSetupMode) {
+            roomsModal.classList.add('hidden');
+          }
         });
       });
 
@@ -1670,6 +1709,10 @@
     });
 
     document.getElementById('btnCloseRoomsModal').addEventListener('click', () => {
+      if (roomSetupMode) {
+        showToast('最初にルームを作成するか、合言葉で参加してください');
+        return;
+      }
       roomsModal.classList.add('hidden');
     });
 
@@ -2242,9 +2285,20 @@
       } catch (e) {}
     })();
 
-    loadCache();
-    renderAll();
-    initCloudSync();
+    if (roomSetupRequired) {
+      // 初回（ルーム未設定）: データ読み込みも同期も始めず、ルーム設定モーダルを最初に表示する
+      roomSetupMode = true;
+      renderAll();
+      elRoomStatusText.textContent = 'ルームを設定してください';
+      const btnCloseRooms = document.getElementById('btnCloseRoomsModal');
+      if (btnCloseRooms) btnCloseRooms.style.display = 'none';
+      renderRoomsList();
+      roomsModal.classList.remove('hidden');
+    } else {
+      loadCache();
+      renderAll();
+      initCloudSync();
+    }
 
   </script>
 </body>
