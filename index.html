@@ -623,6 +623,17 @@
         const q = urlParams.get('room');
         if (q && q.trim()) {
           const clean = q.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+          // ?room=new は「新規スタート用リンク」: 開くたびに新しい空のルームを自動発行する
+          if (clean === 'new') {
+            const fresh = 'room-' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
+            localStorage.setItem('warikan_persistent_room', fresh);
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.set('room', fresh);
+              window.history.replaceState({}, '', url.toString());
+            } catch (e) {}
+            return fresh;
+          }
           localStorage.setItem('warikan_persistent_room', clean);
           return clean;
         }
